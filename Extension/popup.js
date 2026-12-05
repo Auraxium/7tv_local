@@ -74,16 +74,27 @@ async function auth() {
 
 async function main() {
   fetch(port+'/creds').catch(err => $('.no-server').innerHTML = 'No server found on port 3124, did you start it?')
-
 }
 
 main();
 
+function sendit(e) {
+  chrome.runtime.sendMessage({port: 'username'});
+}
+
+document.querySelector('.login').addEventListener('click', auth);
+
 document.querySelector('.start').addEventListener('click', () => {
   chrome.runtime.sendMessage({port: 'start'});
+});
+document.querySelector('.sendit').addEventListener('click', () => {
+  chrome.runtime.sendMessage({port: 'username'});
+});
+
+
+document.querySelector('#inp').addEventListener('keyup', (e) => {
+  if (e.key !== 'Enter') return;
+  chrome.runtime.sendMessage({port: 'username', username: e.target.value});
 })
-
-document.querySelector('.login').addEventListener('click', auth)
-
 
 //#endregion

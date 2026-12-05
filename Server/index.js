@@ -62,32 +62,38 @@ types = {
 }
 
 async function batchFetch(arr) {
+  let c = 0;
+  let had = 0;
+  const HAS = db.prepare('SELECT EXISTS(SELECT 1 FROM emotes WHERE id = ? LIMIT 1) AS row_exists');
+  const INPUT = db.prepare('insert or ignore into emotes values (?,?,?,?,?)');
   for (let i = 0; i < arr.length; i += 10) {
     let slice = arr.slice(i, i + 10);
     await Promise.all(slice.map(async em => {
       if (pending[em.id]) return null;
-      let exists = db.prepare('select img from emotes where id = ?').get(em.id);
-      if(exists?.img) return;
+      let exists = HAS.get(em.id);
+      if (exists.row_exists) return had++;
       pending[em.id] = 1;
       let link = types[em.type] && types[em.type](em.id) || 0; //isHexFast(req.query.id) ? `cdn.betterttv.net/emote/${req.query.id}/1x` : `https://cdn.7tv.app/emote/${req.query.id}/1x.webp`;
-      if(!link) return delete pending[em.id];
+      if (!link) return delete pending[em.id];
       let img = await fetch(link).then(res => res.arrayBuffer()).catch(err => null);
       if (!img) return delete pending[em.id];
       console.log('added: ', em.name);
-      db.prepare('insert or ignore into emotes values (?,?,?,?,?)').run(em.id, Buffer.from(img), em.name, em.type, Date.now())
+      c++;
+      INPUT.run(em.id, Buffer.from(img), em.name, em.type, Date.now())
       delete pending[em.id];
     }))
   }
+  console.log(`added ${c} emotes, already had ${had}`)
 }
 
 app.use(cors());
 
 app.post('/creds', express.json(), (req, res) => {
   if (req.body.cred?.access_token) {
+    console.log(req.body, cred)
     cred = req.body.cred;
     db.prepare('insert or ignore into misc values (?,?)').run('cred', JSON.stringify(cred));
   }
-  console.log(req.body, cred)
   res.end();
 })
 
@@ -96,69 +102,78 @@ app.get('/creds', (req, res) => {
 })
 
 app.get('/emote', async (req, res) => {
-  if (!req.query.id) return res.end();
+  if (!req.query.id) {
+    console.log('no id')
+    return res.end();
+  }
   let emote = db.prepare('SELECT img FROM emotes WHERE id = ?').get(req.query.id);
-  // console.log(emote);
+  // console.log('emote', emote);`
   if (!emote?.img) {
     console.log('no emote: ', req.query.id);
     return res.end();
   }
-  res.writeHead(200, { 
+  res.writeHead(200, {
     'Content-Type': 'image/webp',
     'Cache-Control': 'public, max-age=31536000'
   });
   return res.end(emote.img);
 })
 
-function fetchStreamer(username) {
-
-}
-
 app.get('/streamer', async (req, res) => {
   let streamer;
+  let now = Date.now()
   let username = req.query.username;
   let id = req.query.id;
+  console.log('fetching:', username || id)
   if (!username && !id) return res.end();
-  if (username) streamer = db.prepare('SELECT emotes FROM streamers WHERE username = ?').get(username); // {name: id}
-  else if (id) streamer = db.prepare('SELECT emotes FROM streamers WHERE id = ?').get(id);
-  // console.log(streamer)
-  if (!streamer?.emotes) {
-    if (username && cred) {
-      let ax = await fetch(`https://api.twitch.tv/helix/users?login=${username}`, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${cred.access_token}`,
-          "Client-Id": "0helgn8mxggk3ffv53sxgqrmkdojb3",
-        },
-      }).then((res) => res.json()).catch(console.log);
-      if (!ax?.data[0]?.id) return res.status(500).send('Error: no streamer with username');
-      id = ax.data[0].id;
-    }
-    let fet = await Promise.all([
-      fetch(`https://7tv.io/v3/users/twitch/${id}`).then(res => res.json()).then(res => {
-        if (!res.emote_set?.emotes?.length) return null;
-        username = res.username;
-        return res.emote_set.emotes.map(e => [e.name, { name: e.name, id: e.id, type: '7tv' }]);
-      }).catch(err => null),
-      fetch(`https://api.betterttv.net/3/cached/users/twitch/${id}`).then(res => res.json()).then(res => {
-        if (!res.channelEmotes?.length) return null;
-        return res.channelEmotes.map(e => [e.code, { name: e.code, id: e.id, type: 'bttv' }]);
-      }).catch(err => null)
-    ]);
-    // console.log(fet)
-    let emotes = fet.flat().filter(Boolean);
-    if (!emotes?.length) return res.status(500).send('Error: no streamer or emotes');
-    emotes = Object.fromEntries(emotes);
-    // console.log(emotes)
-    // return console.log(emotes)
-    streamer = { username, emotes };
-    db.prepare(`INSERT OR IGNORE INTO streamers VALUES (?,?,?,?)`).run(id, streamer.username, JSON.stringify(streamer.emotes), Date.now());
-    batchFetch(Object.values(emotes));
-  } else {
+  if (username) streamer = db.prepare('SELECT * FROM streamers WHERE username = ?').get(username); // {name: id}
+  else if (id) streamer = db.prepare('SELECT * FROM streamers WHERE id = ?').get(id);
+  if (streamer?.emotes) {
     streamer.emotes = JSON.parse(streamer.emotes);
+    res.json(streamer.emotes);
+    if (now - streamer.date < 1000 * 60 * 60 * 24) return;
   }
-  // console.log(streamer);
-  return res.json(streamer.emotes);
+  if (!id && username && cred) {
+    let ax = await fetch(`https://api.twitch.tv/helix/users?login=${username}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${cred.access_token}`,
+        "Client-Id": "0helgn8mxggk3ffv53sxgqrmkdojb3",
+      },
+    }).then((res) => res.json()).catch(console.log);
+    if (!ax?.data?.[0]?.id) {
+      console.log('no ax', ax)
+      return res.status(500).send('Error: no streamer with username');
+    }
+    console.log(ax.data[0])
+    id = ax.data[0].id;
+    username = ax.data[0].login;
+  }
+  let failed_7;
+  let fet = await Promise.all([
+    fetch(`https://7tv.io/v3/users/twitch/${id}`).then(res => res.json()).then(res => {
+      if (!res.emote_set?.emotes?.length) return null;
+      username = res.username;
+      return res.emote_set.emotes.map(e => [e.name, { name: e.name, id: e.id, type: '7tv' }]);
+    }).catch(err => {
+      failed_7 = 1;
+      return null;
+    }),
+    fetch(`https://api.betterttv.net/3/cached/users/twitch/${id}`).then(res => res.json()).then(res => {
+      if (!res.channelEmotes?.length) return null;
+      return res.channelEmotes.map(e => [e.code, { name: e.code, id: e.id, type: 'bttv' }]);
+    }).catch(err => null)
+  ]);
+  if (failed_7) console.log('wont save cause 7tv down again');
+  let emotes = fet.flat().filter(Boolean);
+  if (!emotes?.length) return res.status(500).send('Error: no streamer or emotes');
+  emotes = Object.fromEntries(emotes);
+  // console.log('emotes', emotes)
+  // return console.log(emotes)
+  streamer = { username, emotes, id };
+  if (!failed_7) db.prepare(`INSERT OR REPLACE INTO streamers VALUES (?,?,?,?)`).run(id, streamer.username, JSON.stringify(streamer.emotes), Date.now());
+  batchFetch(Object.values(emotes));
+  if (!res.writableEnded) res.json(streamer.emotes);
 })
 
 // app.post('/')
