@@ -10,7 +10,6 @@ function $(s) {
   return !a.length?null:a.length==1?a[0]:a
 }
 
-
 async function axi(s) {
   let now = Date.now();
 
@@ -87,14 +86,20 @@ document.querySelector('.login').addEventListener('click', auth);
 document.querySelector('.start').addEventListener('click', () => {
   chrome.runtime.sendMessage({port: 'start'});
 });
-document.querySelector('.sendit').addEventListener('click', () => {
-  chrome.runtime.sendMessage({port: 'username'});
+document.querySelector('.sendit').addEventListener('click', (e) => {
+  // chrome.runtime.sendMessage({port: 'username'});
+  fetch(port+`/streamer?name=${e.target.value}&force=1`)
+  chrome.storage.local.set({'7tvlocal_username': e.target.value});
 });
-
-
 document.querySelector('#inp').addEventListener('keyup', (e) => {
   if (e.key !== 'Enter') return;
-  chrome.runtime.sendMessage({port: 'username', username: e.target.value});
+  // chrome.runtime.sendMessage({port: 'username', username: e.target.value});
+  fetch(port+`/streamer?username=${e.target.value}&force=1`)
+  chrome.storage.local.set({'7tvlocal_username': e.target.value});
 })
+
+chrome.storage.local.get(['7tvlocal_username']).then(res => {
+  document.querySelector('#inp').value = res?.['7tvlocal_username'] || '';
+});
 
 //#endregion

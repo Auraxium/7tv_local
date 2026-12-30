@@ -18,9 +18,11 @@ console.log({ ...window.sessionStorage })
 let emotes;
 let query = 'img[data-test-selector=image_test_selector]';
 let READY = false;
+let current_name = '';
 
 function preChat() {
-  if (!READY || !emotes) return;
+  if (!READY) return;
+  if (!emotes) return;
   [...document.querySelectorAll('span.text-fragment[data-a-target="chat-message-text"]')].forEach(ele => {
     let msg = ele?.innerHTML;
     if (!msg) return;
@@ -41,48 +43,34 @@ function preChat() {
       return child;
     })
     ele.replaceChildren(...add);
-  })
+  });
 }
 
-(async () => {
-  //get name
+async function getName(e = {}) {
+  if(!window.location.href.includes("videos")) return current_name = window.location.pathname.split("/").at(-1).split('?').at(0);
+  await waitForDOM("h1.tw-title", 1)
+  let display_name = document.querySelector("h1.tw-title")?.innerHTML?.toLowerCase();
+  let test = [...document.querySelectorAll('a')].find(e => e.innerText.split(' ')[0].toLowerCase() === display_name);
+  if (!test) return null;
+  current_name = test.href.split('/').at(-1).split('/')[0].toLowerCase();
+  return current_name;
+}
+
+async function main() {
+  let server_on = await fetch(port + '/test').then(e => 1).catch(e => 0)
   await waitForDOM('.channel-root__right-column', 1)
   let observer = new MutationObserver(callback);
   observer.observe(document.querySelector('.channel-root__right-column'), { childList: true, subtree: true });
-  let name = '';
-  let isVod = window.location.pathname.includes('videos')
-  if (isVod) { // is vod
-    for (let e of [...document.querySelectorAll('meta[content]')]) {
-      let cnt = e.getAttribute('content');
-      if (!cnt.includes(' went live on Twitch')) continue;
-      name = cnt.split(' ')[0].toLocaleLowerCase();
-      break;
-    }
-  }
-  if (!name) {
-    if (!window.location.pathname.includes('videos')) name = window.location.pathname.split('/').at(-1);
-    else {
-      await waitForDOM('h1.tw-title', 1)
-      let display_name = document.querySelector("h1.tw-title")?.innerHTML?.toLowerCase();
-      let test = [...document.querySelectorAll('a')].find(e => e.innerText.split(' ')[0].toLowerCase() === display_name);
-      if (!test) return null;
-      name = test.href.split('/').at(-1).split('/')[0].toLowerCase();
-    }
-  }
-  console.log(name);
+  let name = await getName();
+  if (!name) return console.log('no name')
+  console.log('7TVLOCAL:', name);
+  if (!server_on) return console.log('7TVLOCAL: Server isnt on ☠️')
   emotes = await fetch(port + `/streamer?username=${name}`).then(res => res.json()).catch(err => console.log(err));
-  if (!emotes) {//get id
-    await waitForDOM(query, 1)
-    id = document.querySelector(query)?.src.split('-')[1];
-    emotes = await fetch(port + `/streamer?id=${id}`).then(res => res.json()).catch(err => console.log(err));
-  }
   console.log('EMOTES:', emotes);
   window.emotes777 = emotes;
-  // window.ns_.emotes = emotes;
-  // if (!emotes) return log('couldnt find emotes');
-  // let observer = new MutationObserver(callback);
-  // observer.observe(document.querySelector('.channel-root__right-column'), { childList: true, subtree: true });
-})();
+}
+
+main()
 
 var callback = function (mutationsList, observer) {
   if (!READY) return;
@@ -106,7 +94,8 @@ var callback = function (mutationsList, observer) {
           child.onload = () => node.style.display = 'flex';
           child.onerror = (err) => {
             node.style.display = 'flex';
-            console.log('emotes load failed', err)
+            console.log(`emote ${e} load failed`, err)
+            // fetch(port + `/failed?id=${emotes[e].id}`);
           }
           child.style.margin = '0px 2px';
           child.style.maxHeight = '26px';
@@ -126,9 +115,14 @@ var callback = function (mutationsList, observer) {
 };
 
 let msgs = {
-  start: (e) => {
+  start: async (e) => {
     READY = !READY;
     console.log(READY ? 'STARTED' : "ENDED");
+    if (!READY) return;
+    emotes = await fetch(port + `/streamer?username=${current_name}`).then(res => res.json()).catch(err => console.log(err));
+    if(!emotes) return console.log('failed emotes')
+    console.log('EMOTES:', emotes);
+    window.emotes777 = emotes;
     preChat();
   },
   username: (e) => {
